@@ -5,7 +5,7 @@ This guide provides step-by-step instructions for deploying MayaMCP to Modal Lab
 ## 📋 Prerequisites
 
 1. **Modal Account**: Active Modal Labs account with billing configured
-2. **Modal CLI**: Installed and authenticated (`pip install modal` and `modal setup`)
+2. **Modal CLI**: Install the tracked deploy extra (`pip install -e ".[deploy]"`), then authenticate with `modal setup`. Modal requires a currently supported SDK in the 1.x series for deployments; the constraint lives in `pyproject.toml`, not in the container's `requirements.txt`.
 3. **Environment Variables**: Copy `.env.example` to `.env` and configure required variables
 4. **Git Repository**: Clean working directory with committed changes
 

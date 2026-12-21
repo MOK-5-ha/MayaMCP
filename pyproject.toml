@@ -26,6 +26,10 @@ dynamic = ["dependencies"]
 
 [project.optional-dependencies]
 security = ["llm-guard"]
+# Deploy-time SDK used by deploy.py (modal deploy/serve). Modal retires SDKs
+# older than this series; keep it out of requirements.txt so the container
+# image uses the client version injected by the Modal image builder.
+deploy = ["modal>=1.2,<2"]
 
 [project.urls]
 Homepage = "https://github.com/MOK-5-ha/MayaMCP"
