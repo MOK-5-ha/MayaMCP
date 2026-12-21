@@ -455,7 +455,7 @@ The repository includes an `agents-cli-manifest.yaml` and a `Dockerfile` for eas
 
 ### Deployment on Modal
 
-This project includes a Modal Labs deployment (see `deploy.py`). You can use the Modal CLI to develop and deploy:
+This project includes a Modal Labs deployment (see `deploy.py`). Install the deploy extra first (`pip install -e ".[deploy]"`) so the CLI uses a supported Modal 1.x SDK, then:
 
 - Development: `modal serve deploy.py`
 - Deploy: `modal deploy deploy.py`
