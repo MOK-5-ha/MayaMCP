@@ -17,13 +17,16 @@ storage = modal.Volume.from_name("maya-storage", create_if_missing=True)
 # Define distributed state for user sessions
 app_state = modal.Dict.from_name("maya-app-state", create_if_missing=True)
 
+# Directory where the project checkout is copied into the container image
+APP_DIR = "/app"
+
 # Define the container image with all dependencies and install the package
 image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("libgl1-mesa-glx", "libglib2.0-0", "libsm6", "libxext6", "libxrender-dev", "libgomp1", "nodejs", "npm")
+    .apt_install("libgl1", "libglib2.0-0", "libsm6", "libxext6", "libxrender-dev", "libgomp1", "nodejs", "npm")
     .pip_install_from_requirements("requirements.txt")
     # Add the project and install it so absolute imports work without sys.path hacks
-    .add_local_dir(".", "/app")
+    .add_local_dir(".", APP_DIR, copy=True)
     .run_commands("cd /app/frontend && npm install && npm run build")
     .pip_install("/app")
 )
@@ -44,26 +47,21 @@ if MEMORY_MB <= 0:
 if MODAL_MAX_CONTAINERS <= 0:
     raise ValueError(f"MODAL_MAX_CONTAINERS must be positive, got {MODAL_MAX_CONTAINERS}")
 
-# Build secret list starting with the named secret for late-binding/rotation
-maya_secrets_list = [modal.Secret.from_name("maya-secrets")]
-
-# Build local overrides dict, only including non-empty host env values for required keys
+# Keep a constant number of secrets at deploy time and container startup.
+# Modal rejects a function whose local/remote dependency lists differ, so the
+# host-env overrides secret is always included even when empty; a conditional
+# extra secret diverges once `maya-secrets` injects env vars into the container.
 REQUIRED_KEYS = ["GCP_PROJECT", "GCP_LOCATION", "GEMINI_TIER", "CARTESIA_API_KEY", "MAYA_MASTER_KEY"]
 overrides = {}
 for key in REQUIRED_KEYS:
     val = os.environ.get(key)
     if val and val.strip():
         overrides[key] = val.strip()
-    else:
-        # Warn if missing locally; we don't know if it's in the named secret yet
-        # but Modal will error at deploy/runtime if it's missing from both.
-        print(f"WEB_DEPLOY: Warning - {key} is missing from host environment. "
-              f"Container will rely on named secret 'maya-secrets'.")
 
-# If we have overrides, add them as a second secret (overwrites named secret if clash)
-if overrides:
-    maya_secrets_list.append(modal.Secret.from_dict(overrides))
-
+maya_secrets_list = [
+    modal.Secret.from_name("maya-secrets"),
+    modal.Secret.from_dict(overrides),
+]
 
 
 @app.function(
@@ -87,11 +85,14 @@ def serve_maya():
     # In Modal, globals defined in the module are accessible.
     state_store = app_state
 
-    # Add paths for imports
+    # App modules use relative imports that assume the `src.*` package namespace,
+    # while pyproject installs flat top-level packages. Bootstrap the copied
+    # checkout root so src.* resolves consistently inside the container.
+    if APP_DIR not in sys.path:
+        sys.path.insert(0, APP_DIR)
 
-    # Import Maya components using absolute package imports (package is installed in image)
-    from config.logging_config import setup_logging
-    from utils.state_manager import initialize_state
+    from src.config.logging_config import setup_logging
+    from src.utils.state_manager import initialize_state
     # Setup logging
     logger = setup_logging()
     logger.info("Starting Maya on Modal Labs...")
@@ -150,8 +151,8 @@ def serve_maya():
 
     # Resolve singletons once during module init
     try:
-        from utils.session_manager import get_session_manager
-        from utils.memory_monitor import get_memory_monitor
+        from src.utils.session_manager import get_session_manager
+        from src.utils.memory_monitor import get_memory_monitor
         session_manager = get_session_manager()
         memory_monitor = get_memory_monitor()
     except Exception as e:
@@ -164,7 +165,7 @@ def serve_maya():
     stop_event = threading.Event()
 
     try:
-        from utils.session_manager import cleanup_expired_sessions_background
+        from src.utils.session_manager import cleanup_expired_sessions_background
         cleanup_thread = cleanup_expired_sessions_background(
             interval_seconds=300, stop_event=stop_event, session_manager=session_manager
         )
@@ -207,7 +208,7 @@ def serve_maya():
     )
     web_app.state.session_store = state_store
 
-    from routers import chat_router, chips_router, payments_router, session_router
+    from src.routers import chat_router, chips_router, payments_router, session_router
     web_app.include_router(chat_router, prefix="/api/v1")
     web_app.include_router(chips_router, prefix="/api/v1")
     web_app.include_router(payments_router, prefix="/api/v1")
@@ -225,7 +226,7 @@ def serve_maya():
         
         # Memory health check
         try:
-            from utils.memory_monitor import check_memory_health
+            from src.utils.memory_monitor import check_memory_health
             memory_healthy = check_memory_health()
             if not memory_healthy:
                 checks.append("Container memory pressure detected")
@@ -241,7 +242,7 @@ def serve_maya():
         return PlainTextResponse("ok", media_type="text/plain")
 
     # Mount static Phaser 4 frontend if compiled Vite dist exists on Modal container
-    frontend_dist = "/app/frontend/dist"
+    frontend_dist = os.path.join(APP_DIR, "frontend", "dist")
     if not os.path.exists(frontend_dist):
         frontend_dist = os.path.join(os.path.dirname(__file__), "frontend", "dist")
 
