@@ -83,6 +83,24 @@ PROJECT_PACKAGES = {
 }
 
 
+def test_app_dir_is_the_container_checkout_root():
+    tree = ast.parse(DEPLOY.read_text(encoding="utf-8"))
+    app_dir = next(
+        (
+            node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "APP_DIR"
+                for target in node.targets
+            )
+            and isinstance(node.value, ast.Constant)
+        ),
+        None,
+    )
+    assert app_dir == "/app"
+
+
 def test_serve_maya_imports_project_modules_through_src_namespace():
     tree = ast.parse(DEPLOY.read_text(encoding="utf-8"))
     serve = next(
@@ -98,12 +116,19 @@ def test_serve_maya_imports_project_modules_through_src_namespace():
         and node.module.split(".")[0] in PROJECT_PACKAGES
     ]
     assert not flat_imports, f"project imports must be src.* namespaced: {flat_imports}"
-    bootstraps_sys_path = any(
+    bootstraps_app_dir = any(
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "insert"
         and isinstance(node.func.value, ast.Attribute)
         and node.func.value.attr == "path"
+        and isinstance(node.func.value.value, ast.Name)
+        and node.func.value.value.id == "sys"
+        and len(node.args) == 2
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == 0
+        and isinstance(node.args[1], ast.Name)
+        and node.args[1].id == "APP_DIR"
         for node in ast.walk(serve)
     )
-    assert bootstraps_sys_path, "serve_maya must bootstrap /app onto sys.path"
+    assert bootstraps_app_dir, "serve_maya must insert APP_DIR at sys.path[0]"
